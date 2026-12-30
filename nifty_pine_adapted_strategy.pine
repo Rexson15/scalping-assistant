@@ -1,0 +1,156 @@
+//@version=5
+strategy(
+     "NIFTY Pine-Adapted EMA/RSI/VIX (Underlying Proxy)",
+     overlay=true,
+     pyramiding=0,
+     process_orders_on_close=true,
+     initial_capital=100000
+)
+
+// Apply to a 1-minute NIFTY index chart. This tests the underlying signal,
+// not actual CE/PE contract selection, option premium, or option fills.
+indiaTz = "Asia/Kolkata"
+vixSymbol = input.symbol("NSE:INDIAVIX", "India VIX symbol")
+futureSymbol = input.symbol("NSE:NIFTY1!", "NIFTY futures breadth proxy")
+vixThreshold = input.float(15.0, "Previous-session India VIX minimum", minval=0.0)
+showVixRange = input.bool(true, "Plot previous-VIX 1 SD range")
+
+isOneMinute = timeframe.isminutes and timeframe.multiplier == 1
+sessionStart = timestamp(indiaTz, year, month, dayofmonth, 9, 15)
+entryDeadline = timestamp(indiaTz, year, month, dayofmonth, 15, 20)
+inOpeningRange = not na(time(timeframe.period, "0915-0930:23456", indiaTz))
+afterOpeningRange = time_close > timestamp(indiaTz, year, month, dayofmonth, 9, 30)
+beforeEntryDeadline = time_close < entryDeadline
+inEntryWindow = afterOpeningRange and beforeEntryDeadline
+
+var float openingHigh = na
+var float openingLow = na
+var int openingBars = 0
+newDay = ta.change(time("D")) != 0
+if newDay
+    openingHigh := na
+    openingLow := na
+    openingBars := 0
+
+if inOpeningRange
+    openingHigh := na(openingHigh) ? high : math.max(openingHigh, high)
+    openingLow := na(openingLow) ? low : math.min(openingLow, low)
+    openingBars += 1
+openingRangeReady = openingBars == 15
+
+ema20 = ta.ema(close, 20)
+rsi14 = ta.rsi(close, 14)
+rsi70 = ta.rsi(close, 70)
+smoothedRsi70 = ta.wma(rsi70, 6)
+rsiBull = smoothedRsi70 > 50 and smoothedRsi70 < 65 and rsi14 > 50
+rsiBear = smoothedRsi70 < 50 and smoothedRsi70 > 35 and rsi14 < 50
+
+stochRsiRaw = ta.stoch(rsi14, rsi14, rsi14, 14)
+stochK = ta.sma(stochRsiRaw, 3)
+stochLong = stochK < 65 and stochK > stochK[1]
+stochShort = stochK > 35 and stochK < stochK[1]
+
+futureClose = request.security(
+     futureSymbol, timeframe.period, close,
+     gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off
+)
+futureEma21 = ta.ema(futureClose, 21)
+futureEma102 = ta.ema(futureClose, 102)
+breadthBull = futureEma21 > futureEma102
+breadthBear = futureEma21 < futureEma102
+
+// Approximation of the Python adapter's recent price/futures divergence check.
+bullishDivergence = (
+     low > low[4] and
+     ta.lowest(low, 5) > ta.lowest(low[5], 11) and
+     futureClose < futureClose[4]
+)
+bearishDivergence = (
+     high < high[4] and
+     ta.highest(high, 5) < ta.highest(high[5], 11) and
+     futureClose > futureClose[4]
+)
+
+previousIndiaVix = request.security(
+     vixSymbol, "D", close[1],
+     gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on
+)
+previousNiftyClose = request.security(
+     syminfo.tickerid, "D", close[1],
+     gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_on
+)
+vixDataAvailable = not na(previousIndiaVix) and not na(previousNiftyClose) and previousNiftyClose > 0
+oneSigmaPoints = vixDataAvailable ? previousNiftyClose * previousIndiaVix / 100.0 / math.sqrt(252.0) : na
+vixRangeHigh = vixDataAvailable ? previousNiftyClose + oneSigmaPoints : na
+vixRangeLow = vixDataAvailable ? previousNiftyClose - oneSigmaPoints : na
+vixFilter = not vixDataAvailable or (
+     previousIndiaVix >= vixThreshold and
+     close >= vixRangeLow and
+     close <= vixRangeHigh
+)
+
+candleRange = high - low
+bullCandle = candleRange > 0 and close > open and (close - low) / candleRange >= 0.75
+bearCandle = candleRange > 0 and close < open and (high - close) / candleRange >= 0.75
+
+longSignal = (
+     isOneMinute and barstate.isconfirmed and inEntryWindow and openingRangeReady and
+     close > openingHigh and bullCandle and close > ema20 and rsiBull and
+     breadthBull and (stochLong or bullishDivergence) and vixFilter
+)
+shortSignal = (
+     isOneMinute and barstate.isconfirmed and inEntryWindow and openingRangeReady and
+     close < openingLow and bearCandle and close < ema20 and rsiBear and
+     breadthBear and (stochShort or bearishDivergence) and vixFilter
+)
+
+// Match the Python strategy's simple-average true range for stop sizing.
+trueRange = ta.tr(true)
+atr14 = ta.sma(trueRange, 14)
+longStop = math.min(low[4], close - atr14)
+shortStop = math.max(high[4], close + atr14)
+longRisk = close - longStop
+shortRisk = shortStop - close
+validLongRisk = not na(atr14) and longRisk > 0 and longRisk <= atr14 * 2
+validShortRisk = not na(atr14) and shortRisk > 0 and shortRisk <= atr14 * 2
+
+var float activeStop = na
+var float activeTarget = na
+if strategy.position_size == 0
+    activeStop := na
+    activeTarget := na
+
+if strategy.position_size == 0 and longSignal and validLongRisk
+    activeStop := longStop
+    activeTarget := close + longRisk * 1.5
+    strategy.entry("Long underlying proxy", strategy.long, comment="Paper equivalent: buy CE")
+    strategy.exit("Long SL/TP", from_entry="Long underlying proxy", stop=activeStop, limit=activeTarget)
+
+if strategy.position_size == 0 and shortSignal and validShortRisk
+    activeStop := shortStop
+    activeTarget := close - shortRisk * 1.5
+    strategy.entry("Short underlying proxy", strategy.short, comment="Paper equivalent: buy PE")
+    strategy.exit("Short SL/TP", from_entry="Short underlying proxy", stop=activeStop, limit=activeTarget)
+
+if strategy.position_size > 0 and not na(activeStop)
+    strategy.exit("Long SL/TP", from_entry="Long underlying proxy", stop=activeStop, limit=activeTarget)
+if strategy.position_size < 0 and not na(activeStop)
+    strategy.exit("Short SL/TP", from_entry="Short underlying proxy", stop=activeStop, limit=activeTarget)
+
+if time_close >= entryDeadline and strategy.position_size != 0
+    strategy.close_all(comment="15:20 IST force flat")
+
+plot(ema20, "EMA 20", color=color.orange, linewidth=2)
+plot(openingRangeReady ? openingHigh : na, "Opening range high", color=color.new(color.green, 20), style=plot.style_linebr)
+plot(openingRangeReady ? openingLow : na, "Opening range low", color=color.new(color.red, 20), style=plot.style_linebr)
+plot(strategy.position_size != 0 ? activeStop : na, "Active stop", color=color.red, style=plot.style_linebr)
+plot(strategy.position_size != 0 ? activeTarget : na, "Active target", color=color.green, style=plot.style_linebr)
+plot(showVixRange ? vixRangeHigh : na, "Previous India VIX +1 SD", color=color.new(color.blue, 55), style=plot.style_linebr)
+plot(showVixRange ? vixRangeLow : na, "Previous India VIX -1 SD", color=color.new(color.blue, 55), style=plot.style_linebr)
+
+plotshape(longSignal and validLongRisk, title="Long / buy CE signal", style=shape.triangleup, location=location.belowbar, color=color.green, size=size.tiny, text="CE")
+plotshape(shortSignal and validShortRisk, title="Short / buy PE signal", style=shape.triangledown, location=location.abovebar, color=color.red, size=size.tiny, text="PE")
+plot(vixDataAvailable ? previousIndiaVix : na, "Previous India VIX", display=display.data_window)
+
+alertcondition(longSignal and validLongRisk, "NIFTY buy CE signal", "NIFTY bullish Pine-adapted signal; underlying proxy only.")
+alertcondition(shortSignal and validShortRisk, "NIFTY buy PE signal", "NIFTY bearish Pine-adapted signal; underlying proxy only.")

@@ -1,0 +1,15 @@
+{
+  "broker": "Zerodha",
+  "checked_on": "2026-12-08",
+  "source": "https://zerodha.com/charges/",
+  "available_cash_inr": 25000,
+  "brokerage_per_order_inr": 20,
+  "nse_option_exchange_charge_rate": 0.0003553,
+  "bse_option_exchange_charge_rate": 0.000325,
+  "gst_rate": 0.18,
+  "sebi_charge_rate": 0.000001,
+  "stamp_duty_rate": 0.00003,
+  "option_sell_stt_rate": 0.0015,
+  "option_exercise_stt_rate": 0.0015,
+  "futures_sell_stt_rate": 0.0005
+}

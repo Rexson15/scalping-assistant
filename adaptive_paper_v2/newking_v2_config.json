@@ -1,0 +1,99 @@
+{
+  "strategy_name": "NEWKING V2",
+  "timezone": "Asia/Kolkata",
+  "entry_start": "09:20",
+  "entry_end": "14:45",
+  "square_off": "15:20",
+  "starting_capital_inr": 40000,
+  "baseline_lots": 2,
+  "comparison_lots": [
+    2,
+    1
+  ],
+  "strike_selections": [
+    "ATM",
+    "one_step_ITM"
+  ],
+  "slippage_rates": [
+    0.0025,
+    0.005,
+    0.01
+  ],
+  "minimum_option_premium_inr": 20,
+  "indicators": {
+    "ema_fast": 21,
+    "ema_slow": 50,
+    "ema_fallback": 20,
+    "supertrend_minutes": 5,
+    "supertrend_atr_length": 10,
+    "supertrend_multiplier": 3.0,
+    "rsi_length": 14,
+    "macd_fast": 12,
+    "macd_slow": 26,
+    "macd_signal": 9,
+    "adx_length": 14,
+    "adx_smoothing": 14,
+    "atr_length": 14,
+    "atr_baseline": 50,
+    "bollinger_length": 20,
+    "bollinger_deviations": 2.0,
+    "bollinger_width_baseline": 50,
+    "relative_volume_length": 20,
+    "roc_length": 3,
+    "internal_swing_length": 3,
+    "major_swing_length": 8,
+    "structure_break_buffer_atr": 0.05,
+    "retest_window": 18,
+    "retest_tolerance_atr": 0.18,
+    "max_retest_penetration_atr": 0.4,
+    "compression_multiplier": 0.75,
+    "range_adx_threshold": 18,
+    "trend_adx_threshold": 22,
+    "range_ema_separation_atr": 0.2,
+    "directional_ema_separation_atr": 0.3,
+    "atr_expansion_multiplier": 1.1,
+    "minimum_candle_body_ratio": 0.55,
+    "supporting_confirmations": 3,
+    "trend_reset_unhealthy_bars": 6
+  },
+  "entry_setups": [
+    "breakout_continuation",
+    "breakout_retest",
+    "ema_pullback_continuation",
+    "choch_reversal"
+  ],
+  "exit_variants": {
+    "A": {
+      "stop_atr": 1.0,
+      "target_r": 1.5,
+      "default_hold_minutes": 10
+    },
+    "B": {
+      "stop_atr": 1.5,
+      "target_r": 2.0,
+      "default_hold_minutes": 10
+    },
+    "C": {
+      "stop_mode": "recent_confirmed_swing_or_setup_invalidation",
+      "buffer_atr": 0.1,
+      "target_r": 2.0,
+      "default_hold_minutes": 10
+    },
+    "D": {
+      "initial_stop_atr": 1.0,
+      "move_to_breakeven_at_r": 1.0,
+      "trail_reference": "EMA21_or_latest_confirmed_swing",
+      "default_hold_minutes": 15
+    }
+  },
+  "risk_controls": {
+    "risk_per_trade_fraction": 0.01,
+    "daily_loss_fraction": 0.03,
+    "max_consecutive_losses": 3,
+    "max_trades_per_day": 5,
+    "risk_estimate": "full_option_debit_at_entry"
+  },
+  "higher_timeframe_ema_confirmation": false,
+  "historical_bid_ask_available": false,
+  "execution_slippage_is_adverse_per_side": true
+}

@@ -1,0 +1,8 @@
+.env
+.kite_token
+data/*
+!data/.gitkeep
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/

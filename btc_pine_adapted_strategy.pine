@@ -1,0 +1,134 @@
+//@version=6
+strategy("BTC EMA/RSI/Stoch OR Strategy", overlay=true, pyramiding=0, process_orders_on_close=true, initial_capital=10000)
+
+// Use a 1-minute BTC chart. The script tests BTC price exposure, not a
+// specific exchange's fees, funding, liquidation, or options contract.
+utcTz = "Etc/UTC"
+perpetualSymbol = input.symbol("BINANCE:BTCUSDT.P", "BTC perpetual trend proxy")
+entryCutoffHour = input.int(23, "Last entry cutoff hour (UTC)", minval=0, maxval=23)
+entryCutoffMinute = input.int(45, "Last entry cutoff minute (UTC)", minval=0, maxval=59)
+forceFlatHour = input.int(23, "Force-flat hour (UTC)", minval=0, maxval=23)
+forceFlatMinute = input.int(55, "Force-flat minute (UTC)", minval=0, maxval=59)
+
+isOneMinute = timeframe.isminutes and timeframe.multiplier == 1
+utcMidnight = timestamp(utcTz, year(time, utcTz), month(time, utcTz), dayofmonth(time, utcTz), 0, 0)
+entryDeadline = utcMidnight + entryCutoffHour * 60 * 60 * 1000 + entryCutoffMinute * 60 * 1000
+forceFlatTime = utcMidnight + forceFlatHour * 60 * 60 * 1000 + forceFlatMinute * 60 * 1000
+openingRangeSession = not na(time(timeframe.period, "0000-0015:1234567", utcTz))
+afterOpeningRange = time_close > utcMidnight + 15 * 60 * 1000
+beforeEntryDeadline = time_close < entryDeadline
+inEntryWindow = afterOpeningRange and beforeEntryDeadline
+utcDateKey = year(time, utcTz) * 10000 + month(time, utcTz) * 100 + dayofmonth(time, utcTz)
+newUtcDay = ta.change(utcDateKey) != 0
+
+var float openingHigh = na
+var float openingLow = na
+var int openingBars = 0
+if newUtcDay
+    openingHigh := na
+    openingLow := na
+    openingBars := 0
+
+if openingRangeSession
+    openingHigh := na(openingHigh) ? high : math.max(openingHigh, high)
+    openingLow := na(openingLow) ? low : math.min(openingLow, low)
+    openingBars += 1
+openingRangeReady = openingBars == 15
+
+ema20 = ta.ema(close, 20)
+rsi14 = ta.rsi(close, 14)
+rsi70 = ta.rsi(close, 70)
+smoothedRsi70 = ta.wma(rsi70, 6)
+rsiBull = smoothedRsi70 > 50 and smoothedRsi70 < 65 and rsi14 > 50
+rsiBear = smoothedRsi70 < 50 and smoothedRsi70 > 35 and rsi14 < 50
+
+stochRsiRaw = ta.stoch(rsi14, rsi14, rsi14, 14)
+stochK = ta.sma(stochRsiRaw, 3)
+stochLong = stochK < 65 and stochK > stochK[1]
+stochShort = stochK > 35 and stochK < stochK[1]
+
+perpetualClose = request.security(perpetualSymbol, timeframe.period, close, gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+perpetualEma21 = ta.ema(perpetualClose, 21)
+perpetualEma102 = ta.ema(perpetualClose, 102)
+derivativesBull = perpetualEma21 > perpetualEma102
+derivativesBear = perpetualEma21 < perpetualEma102
+
+// Recent-window divergence proxy, compared with perpetual price instead of
+// US market TICK breadth. It is not a true market-breadth indicator.
+recentLow = ta.lowest(low, 5)
+priorLow = ta.lowest(low[5], 11)
+recentHigh = ta.highest(high, 5)
+priorHigh = ta.highest(high[5], 11)
+bullishDivergence = (
+     low > low[4] and
+     recentLow > priorLow and
+     perpetualClose < perpetualClose[4]
+)
+bearishDivergence = (
+     high < high[4] and
+     recentHigh < priorHigh and
+     perpetualClose > perpetualClose[4]
+)
+
+candleRange = high - low
+bullCandle = candleRange > 0 and close > open and (close - low) / candleRange >= 0.75
+bearCandle = candleRange > 0 and close < open and (high - close) / candleRange >= 0.75
+
+longSignal = (
+     isOneMinute and barstate.isconfirmed and inEntryWindow and openingRangeReady and
+     close > openingHigh and bullCandle and close > ema20 and rsiBull and
+     derivativesBull and (stochLong or bullishDivergence)
+)
+shortSignal = (
+     isOneMinute and barstate.isconfirmed and inEntryWindow and openingRangeReady and
+     close < openingLow and bearCandle and close < ema20 and rsiBear and
+     derivativesBear and (stochShort or bearishDivergence)
+)
+
+// Match the Python strategy's simple-average true range for stop sizing.
+trueRange = ta.tr(true)
+atr14 = ta.sma(trueRange, 14)
+longStop = math.min(low[4], close - atr14)
+shortStop = math.max(high[4], close + atr14)
+longRisk = close - longStop
+shortRisk = shortStop - close
+validLongRisk = not na(atr14) and longRisk > 0 and longRisk <= atr14 * 2
+validShortRisk = not na(atr14) and shortRisk > 0 and shortRisk <= atr14 * 2
+
+var float activeStop = na
+var float activeTarget = na
+if strategy.position_size == 0
+    activeStop := na
+    activeTarget := na
+
+if strategy.position_size == 0 and longSignal and validLongRisk
+    activeStop := longStop
+    activeTarget := close + longRisk * 1.5
+    strategy.entry("Long BTC", strategy.long, comment="Bullish breakout")
+    strategy.exit("Long SL/TP", from_entry="Long BTC", stop=activeStop, limit=activeTarget)
+
+if strategy.position_size == 0 and shortSignal and validShortRisk
+    activeStop := shortStop
+    activeTarget := close - shortRisk * 1.5
+    strategy.entry("Short BTC", strategy.short, comment="Bearish breakdown")
+    strategy.exit("Short SL/TP", from_entry="Short BTC", stop=activeStop, limit=activeTarget)
+
+if strategy.position_size > 0 and not na(activeStop)
+    strategy.exit("Long SL/TP", from_entry="Long BTC", stop=activeStop, limit=activeTarget)
+if strategy.position_size < 0 and not na(activeStop)
+    strategy.exit("Short SL/TP", from_entry="Short BTC", stop=activeStop, limit=activeTarget)
+
+if time_close >= forceFlatTime and strategy.position_size != 0
+    strategy.close_all(comment="UTC daily force flat")
+
+plot(ema20, "EMA 20", color=color.orange, linewidth=2)
+plot(openingRangeReady ? openingHigh : na, "UTC opening-range high", color=color.new(color.green, 20), style=plot.style_linebr)
+plot(openingRangeReady ? openingLow : na, "UTC opening-range low", color=color.new(color.red, 20), style=plot.style_linebr)
+plot(strategy.position_size != 0 ? activeStop : na, "Active stop", color=color.red, style=plot.style_linebr)
+plot(strategy.position_size != 0 ? activeTarget : na, "Active target", color=color.green, style=plot.style_linebr)
+
+plotshape(longSignal and validLongRisk, title="BTC long signal", style=shape.triangleup, location=location.belowbar, color=color.green, size=size.tiny, text="LONG")
+plotshape(shortSignal and validShortRisk, title="BTC short signal", style=shape.triangledown, location=location.abovebar, color=color.red, size=size.tiny, text="SHORT")
+
+alertcondition(longSignal and validLongRisk, "BTC long signal", "BTC bullish opening-range signal; price proxy only.")
+alertcondition(shortSignal and validShortRisk, "BTC short signal", "BTC bearish opening-range signal; price proxy only.")

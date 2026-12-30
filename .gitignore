@@ -1,0 +1,17 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+# Private credentials, local runtime state, and generated market data
+.env.*
+!.env.example
+.kite_token
+*token*.txt
+*.pem
+*.key
+*.sqlite*
+*.db
+*.log
+/data/
+*.csv
+.pytest_cache/
